@@ -3,10 +3,11 @@ import SwiftUI
 
 enum AboutWindow {
     private static var window: NSWindow?
+    private static let status = PermissionStatus()
 
     static func show() {
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: AboutView()))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: AboutView(status: status)))
             w.title = "About PinchZoom"
             w.styleMask = [.titled, .closable, .fullSizeContentView]
             w.titlebarAppearsTransparent = true
@@ -14,8 +15,13 @@ enum AboutWindow {
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.center()
+            // The window outlives close, so polling must stop with it, not with the window object.
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: w, queue: .main
+            ) { _ in status.stop() }
             window = w
         }
+        status.start()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
@@ -27,18 +33,28 @@ private final class PermissionStatus: ObservableObject {
     @Published var inputMonitoring = CGPreflightListenEventAccess()
     private var timer: Timer?
 
-    init() {
+    func start() {
+        refresh()
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            let ax = AXIsProcessTrusted(), im = CGPreflightListenEventAccess()
-            if ax != accessibility { accessibility = ax }
-            if im != inputMonitoring { inputMonitoring = im }
+            self?.refresh()
         }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func refresh() {
+        let ax = AXIsProcessTrusted(), im = CGPreflightListenEventAccess()
+        if ax != accessibility { accessibility = ax }
+        if im != inputMonitoring { inputMonitoring = im }
     }
 }
 
 private struct AboutView: View {
-    @ObservedObject private var status = PermissionStatus()
+    @ObservedObject var status: PermissionStatus
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
     var body: some View {
